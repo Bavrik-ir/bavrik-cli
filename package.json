@@ -1,0 +1,26 @@
+{
+  "name": "bavrik-cli",
+  "version": "0.1.0",
+  "description": "CLI for Bavrik Cloud PaaS",
+  "type": "module",
+  "bin": {
+    "bavrik": "bin/bavrik.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test",
+    "lint": "node --check bin/bavrik.mjs && node --check src/client.mjs && node --check src/config.mjs && node --check src/commands.mjs && node --check src/format.mjs && node --check tests/cli.test.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    ".github/assets/"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Bavrik-ir/bavrik-cli.git"
+  }
+}
