@@ -1,6 +1,6 @@
 {
   "name": "bavrik-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "CLI for Bavrik Cloud PaaS",
   "type": "module",
   "bin": {
@@ -11,7 +11,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "lint": "node --check bin/bavrik.mjs && node --check src/client.mjs && node --check src/config.mjs && node --check src/commands.mjs && node --check src/format.mjs && node --check tests/cli.test.mjs"
+    "lint": "node --check bin/bavrik.mjs && node --check src/client.mjs && node --check src/config.mjs && node --check src/commands.mjs && node --check src/format.mjs && node --check src/sqlite.mjs && node --check tests/cli.test.mjs"
   },
   "files": [
     "bin/",

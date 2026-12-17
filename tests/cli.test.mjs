@@ -24,13 +24,25 @@ const server = createServer(async (req, res) => {
     ['/api/projects', [project]],
     ['/api/projects/p1', {
       env: [{ key: 'TOKEN', value: 'private', build: false, target: 'all' }],
-      deployments: [{ id: 'd1', status: 'live', internal: 'private' }],
+      deployments: [{ id: 'd1', status: 'live', internal: 'private' }, { id: 'd2', status: 'failed' }],
     }],
     ['/api/projects/p1/deploy', { deployment: { id: 'd2', status: 'queued' } }],
     ['/api/projects/p1/env', { ok: true }],
     ['/api/deployments/d1/log-lines', ['build log']],
     ['/api/projects/p1/runtime-logs/tail', ['runtime log']],
+    ['/api/projects/p1/sqlite', { enabled: true, path: '/data/app.db', backups: [{ id: 'b1', kind: 'manual', status: 'ready', sizeBytes: 4 }] }],
+    ['/api/projects/p1/sqlite/query', { rows: [{ n: 1 }], mode: 'read' }],
+    ['/api/projects/p1/sqlite/backups', { backup: { id: 'b1', status: 'ready' } }],
+    ['/api/projects/p1/sqlite/backups/b1/restore', { ok: true }],
   ]);
+  if (req.url === '/api/projects/p1/sqlite/backups/b1/download') {
+    res.writeHead(200, { 'Content-Type': 'application/vnd.sqlite3' });
+    return res.end('db!!');
+  }
+  if (req.url === '/api/projects/p1/sqlite/schema') {
+    res.writeHead(409, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: 'sqlite_not_deployed', message: 'Deploy\u001b[31m first' }));
+  }
   const result = routes.get(req.url);
   res.writeHead(result ? 200 : 404, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(result ?? { error: 'not_found' }));
@@ -69,7 +81,7 @@ async function json(args, options) {
 
 test('help, version and invalid options', async () => {
   assert.match((await cli(['--help'])).stdout, /Usage: bavrik/);
-  assert.equal((await cli(['--version'])).stdout.trim(), '0.1.0');
+  assert.equal((await cli(['--version'])).stdout.trim(), '0.2.0');
   assert.equal((await cli(['projects', '--yes'])).code, 1);
 });
 
@@ -107,7 +119,7 @@ test('deploy resolves a slug and requires confirmation before POST', async () =>
 });
 
 test('deployment history and build/runtime log snapshots', async () => {
-  assert.deepEqual(await json(['deployments', 'p1']), [{ id: 'd1', status: 'live' }]);
+  assert.deepEqual(await json(['deployments', 'p1']), [{ id: 'd1', status: 'live' }, { id: 'd2', status: 'failed' }]);
   assert.deepEqual(await json(['logs', 'd1']), ['build log']);
   assert.deepEqual(await json(['logs', 'd1', '--runtime']), ['runtime log']);
   assert.equal((await cli(['logs', 'old', '--runtime'])).code, 1);
@@ -121,4 +133,41 @@ test('env lists metadata, preserves input and requires typed removal', async () 
   assert.equal((await cli(['env', 'unset', 'demo', 'TOKEN', '--confirm', 'OTHER'])).code, 1);
   await json(['env', 'unset', 'demo', 'TOKEN', '--confirm', 'TOKEN']);
   assert.deepEqual(seen.at(-1).body, { vars: { TOKEN: null }, confirmDelete: ['TOKEN'] });
+});
+
+test('deploy --wait reports a deployment that does not go live', async () => {
+  const result = await cli(['deploy', 'demo', '--yes', '--wait']);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /d2 ended as failed/);
+});
+
+test('sqlite reads by default and only commits on request', async () => {
+  assert.equal((await json(['sqlite', 'status', 'demo'])).path, '/data/app.db');
+  assert.match((await cli(['sqlite', 'backups', 'demo'])).stdout, /b1\s+manual\s+ready/);
+  assert.equal((await cli(['sqlite', 'query', 'demo'])).code, 1);
+  await json(['sqlite', 'query', 'demo', '--sql-stdin'], { input: 'select 1 as n\n' });
+  assert.deepEqual(seen.at(-1).body, { sql: 'select 1 as n' });
+  await json(['sqlite', 'execute', 'demo', '--sql-stdin'], { input: 'delete from t' });
+  assert.deepEqual(seen.at(-1).body, { sql: 'delete from t', write: true, dryRun: true });
+  await json(['sqlite', 'execute', 'demo', '--sql-stdin', '--commit'], { input: 'delete from t' });
+  assert.equal(seen.at(-1).body.dryRun, false);
+});
+
+test('sqlite backups download without overwriting and restore needs the slug', async () => {
+  const file = join(home, 'copy.db');
+  assert.equal((await json(['sqlite', 'backup', 'demo'])).id, 'b1');
+  await json(['sqlite', 'download', 'demo', 'b1', '--output', file]);
+  assert.equal(await readFile(file, 'utf8'), 'db!!');
+  assert.equal((await cli(['sqlite', 'download', 'demo', 'b1', '--output', file])).code, 1);
+  assert.equal(await readFile(file, 'utf8'), 'db!!');
+  const calls = seen.length;
+  assert.equal((await cli(['sqlite', 'restore', 'demo', 'b1', '--confirm', 'other'])).code, 1);
+  assert.ok(seen.slice(calls).every(call => call.method === 'GET'));
+  await json(['sqlite', 'restore', 'demo', 'b1', '--confirm', 'demo']);
+  assert.deepEqual(seen.at(-1).body, { confirm: 'demo' });
+});
+
+test('server messages are shown without control characters', async () => {
+  const { stderr } = await cli(['sqlite', 'schema', 'demo']);
+  assert.match(stderr, /HTTP 409\. Deploy \[31m first/);
 });

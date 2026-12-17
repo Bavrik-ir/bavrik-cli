@@ -1,9 +1,11 @@
 import { stdin, stderr } from 'node:process';
 import { createInterface } from 'node:readline/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Writable } from 'node:stream';
 import { origin, load, save, clear } from './config.mjs';
 import { client, segment } from './client.mjs';
 import { print } from './format.mjs';
+import { sqlite } from './sqlite.mjs';
 
 export const help = [
   'Usage: bavrik [--json] <command>',
@@ -12,12 +14,17 @@ export const help = [
   '  logout',
   '  whoami',
   '  projects',
-  '  deploy <project> [--yes]',
+  '  deploy <project> [--yes] [--wait]',
   '  deployments <project>',
   '  logs <deployment-id> [--runtime]',
   '  env list <project>',
   '  env set <project> <key> --value-stdin',
   '  env unset <project> <key> [--confirm <key>]',
+  '  sqlite status|enable|schema|backup|backups <project>',
+  '  sqlite query <project> --sql-stdin',
+  '  sqlite execute <project> --sql-stdin [--commit]',
+  '  sqlite download <project> <backup-id> --output <file>',
+  '  sqlite restore <project> <backup-id> [--confirm <slug>]',
   '  status',
   '  --help, --version',
   '',
@@ -55,15 +62,31 @@ async function identity(request) {
 
 const commands = new Map([
   ['login', [0, 'token-stdin']], ['logout', [0]], ['whoami', [0]], ['projects', [0]],
-  ['deploy', [1, 'yes']], ['deployments', [1]], ['logs', [1, 'runtime']], ['status', [0]],
+  ['deploy', [1, 'yes', 'wait']], ['deployments', [1]], ['logs', [1, 'runtime']], ['status', [0]],
   ['env list', [1]], ['env set', [2, 'value-stdin']], ['env unset', [2, 'confirm']],
+  ['sqlite status', [1]], ['sqlite enable', [1]], ['sqlite schema', [1]], ['sqlite backup', [1]], ['sqlite backups', [1]],
+  ['sqlite query', [1, 'sql-stdin']], ['sqlite execute', [1, 'sql-stdin', 'commit']],
+  ['sqlite download', [2, 'output']], ['sqlite restore', [2, 'confirm']],
 ]);
 
+/** Follows a deployment until it is live or stops; anything but `live` is a failure for scripts. */
+async function settle(request, path, id) {
+  const deadline = Date.now() + 30 * 60_000;
+  while (Date.now() < deadline) {
+    const { deployments } = await request(path);
+    const status = deployments.find(item => item.id === id)?.status;
+    if (status === 'live') return status;
+    if (['failed', 'canceled', 'cancelled', 'superseded'].includes(status)) throw new Error('Deployment ' + id + ' ended as ' + status + '. See bavrik logs ' + id + '.');
+    await sleep(3000);
+  }
+  throw new Error('Deployment ' + id + ' is still running after 30 minutes.');
+}
+
 export async function run([command, ...args], options) {
-  if (command === 'env') command += ' ' + args.shift();
+  if (command === 'env' || command === 'sqlite') command += ' ' + args.shift();
   const spec = commands.get(command);
   if (!spec || args.length !== spec[0] || args.some(value => !value) ||
-      Object.keys(options).some(option => !['json', spec[1]].includes(option))) {
+      Object.keys(options).some(option => !['json', ...spec.slice(1)].includes(option))) {
     throw new Error('Invalid command, arguments or options. See bavrik --help.');
   }
   const output = (value, keys) => print(value, Boolean(options.json), keys);
@@ -110,7 +133,11 @@ export async function run([command, ...args], options) {
       throw new Error('Deployment cancelled.');
     }
     const { deployment } = await request(path + '/deploy', { method: 'POST', body: {} });
-    return output({ id: deployment.id, status: deployment.status });
+    const status = options.wait ? await settle(request, path, deployment.id) : deployment.status;
+    return output({ id: deployment.id, status });
+  }
+  if (command.startsWith('sqlite ')) {
+    return output(...await sqlite(command.slice(7), { request, project, backup: key, options, input, prompt }));
   }
   if (command === 'deployments') {
     const { deployments } = await request(path);

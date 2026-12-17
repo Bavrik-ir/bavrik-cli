@@ -15,6 +15,10 @@ try {
       'token-stdin': { type: 'boolean' },
       'value-stdin': { type: 'boolean' },
       confirm: { type: 'string' },
+      wait: { type: 'boolean' },
+      'sql-stdin': { type: 'boolean' },
+      commit: { type: 'boolean' },
+      output: { type: 'string', short: 'o' },
     },
   });
   const { help: showHelp, version: showVersion, ...options } = values;
